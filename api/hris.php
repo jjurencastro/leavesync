@@ -11,7 +11,6 @@ $response = HrisApi::handle(
     $_SERVER['REQUEST_METHOD'],
     $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '',
     $_GET,
-    HRIS_API_KEY_SHA256,
     function () { return Database::getInstance(true); }
 );
 error_log('HRIS API request: status=' . $response['status']);

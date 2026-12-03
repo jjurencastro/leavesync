@@ -5,30 +5,66 @@ class HrisApi {
     private const REQUEST_LIMIT = 120;
 
     private const QUERIES = [
-        'employees' => 'SELECT id, email, full_name, department, position, role, is_active, created_at, updated_at FROM users',
-        'leave_requests' => 'SELECT id, user_id, leave_type_id, start_date, end_date, number_of_days, status, supervisor_status, hr_status, created_at, updated_at FROM leave_requests',
-        'leave_balances' => 'SELECT id, user_id, leave_type_id, total_days, used_days, pending_days, balance, fiscal_year, created_at, updated_at FROM leave_balances',
-        'leave_types' => 'SELECT id, name, days_per_year, is_paid, requires_documentation, created_at, updated_at FROM leave_types',
+        'leave_requests' => [
+            'sql' => 'SELECT lr.id, lr.user_id, u.email AS employee_email, lr.leave_type_id, lr.start_date, lr.end_date, lr.number_of_days, lr.status, lr.supervisor_status, lr.hr_status, lr.created_at, lr.updated_at FROM leave_requests lr INNER JOIN users u ON u.id = lr.user_id',
+            'cursor_column' => 'lr.id',
+            'permission' => 'leave_history',
+        ],
+        'leave_balances' => [
+            'sql' => 'SELECT lb.id, lb.user_id, u.email AS employee_email, lb.leave_type_id, lb.total_days, lb.used_days, lb.pending_days, lb.balance, lb.fiscal_year, lb.created_at, lb.updated_at FROM leave_balances lb INNER JOIN users u ON u.id = lb.user_id',
+            'cursor_column' => 'lb.id',
+            'permission' => 'leave_balance',
+        ],
+        'leave_types' => [
+            'sql' => 'SELECT id, name, days_per_year, is_paid, requires_documentation, created_at, updated_at FROM leave_types',
+            'cursor_column' => 'id',
+            'permission' => null,
+        ],
     ];
 
-    public static function handle($method, $authorization, array $params, $keyHash, callable $database) {
+    public static function handle($method, $authorization, array $params, callable $database) {
         $action = $params['action'] ?? '';
         if (!is_string($action)) {
             $action = '';
         }
 
-        if (!preg_match('/^[a-f0-9]{64}$/', $keyHash)) {
-            error_log('HRIS API: integration disabled or key hash invalid');
-            return self::response(503, 'HRIS integration is unavailable');
+        if ($method !== 'GET') {
+            return self::response(405, 'Method not allowed');
         }
-        if (!is_string($authorization)
-            || !preg_match('/^Bearer ([a-f0-9]{64})$/i', $authorization, $matches)
-            || !hash_equals($keyHash, hash('sha256', $matches[1]))) {
+        if (!is_string($authorization) || !preg_match('/^Bearer (hris_[a-f0-9]{64})$/i', $authorization, $matches)) {
             error_log('HRIS API: authentication failed');
             return self::response(401, 'Unauthorized');
         }
         try {
             $db = $database();
+            $tokenHash = hash('sha256', $matches[1]);
+            $client = $db->getRow(
+                'SELECT id, token_hash FROM hris_api_clients WHERE token_hash = ? AND is_active = 1',
+                [$tokenHash]
+            );
+            if (!$client || !hash_equals($client['token_hash'], $tokenHash)) {
+                error_log('HRIS API: authentication failed');
+                return self::response(401, 'Unauthorized');
+            }
+            $clientId = (int) $client['id'];
+            $permissions = array_column(
+                $db->getResults('SELECT permission FROM hris_api_client_permissions WHERE client_id = ?', [$clientId]),
+                'permission'
+            );
+            if (!isset(self::QUERIES[$action])) {
+                return self::response(400, 'Invalid action');
+            }
+            $requiredPermission = self::QUERIES[$action]['permission'];
+            if ($requiredPermission !== null && !in_array($requiredPermission, $permissions, true)) {
+                return self::response(403, 'Client does not have permission for this data');
+            }
+            if ($action === 'leave_types'
+                && !in_array('leave_history', $permissions, true)
+                && !in_array('leave_balance', $permissions, true)) {
+                return self::response(403, 'Client does not have permission for this data');
+            }
+
+            $db->execute('UPDATE hris_api_clients SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?', [$clientId]);
             $db->query("SET time_zone = '+00:00'");
             $db->execute(
                 'INSERT INTO hris_api_rate_limit (id, window_start, request_count) VALUES (1, FLOOR(UNIX_TIMESTAMP() / 60) * 60, 1)
@@ -44,25 +80,27 @@ class HrisApi {
                 return self::response(429, 'Rate limit exceeded');
             }
 
-            if ($method !== 'GET') {
-                return self::response(405, 'Method not allowed');
-            }
-            if (!isset(self::QUERIES[$action])) {
-                return self::response(400, 'Invalid action');
-            }
             $cursor = self::parseInteger($params['cursor'] ?? '0', 0, PHP_INT_MAX);
             $limit = self::parseInteger($params['limit'] ?? (string) self::PAGE_SIZE, 1, self::PAGE_SIZE);
             if ($cursor === null || $limit === null) {
                 return self::response(400, 'Invalid cursor or limit');
             }
 
-            $rows = $db->getResults(self::QUERIES[$action] . ' WHERE id > ? ORDER BY id ASC LIMIT ?', [$cursor, $limit + 1]);
+            $query = self::QUERIES[$action];
+            $sql = $query['sql'] . ' WHERE ' . $query['cursor_column'] . ' > ? ORDER BY ' . $query['cursor_column'] . ' ASC LIMIT ?';
+            $rows = $db->getResults($sql, [$cursor, $limit + 1]);
             $hasMore = count($rows) > $limit;
             if ($hasMore) {
                 array_pop($rows);
             }
             $nextCursor = $hasMore ? (string) $rows[count($rows) - 1]['id'] : null;
-            error_log("HRIS API: action={$action} status=200 count=" . count($rows));
+            if (!in_array('employee_info', $permissions, true) && in_array($action, ['leave_requests', 'leave_balances'], true)) {
+                foreach ($rows as &$row) {
+                    unset($row['employee_email']);
+                }
+                unset($row);
+            }
+            error_log("HRIS API: client={$clientId} action={$action} status=200 count=" . count($rows));
             return [
                 'status' => 200,
                 'body' => ['success' => true, 'data' => $rows, 'next_cursor' => $nextCursor],

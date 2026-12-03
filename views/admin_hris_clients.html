@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>HRIS Integrations - LeaveSync</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <div class="app-shell">
+        <aside class="sidebar">
+            <a class="sidebar-brand" href="/admin">LeaveSync</a>
+            <nav class="sidebar-nav">
+                <a href="/admin/leave-requests" class="sidebar-link">Leave Requests</a>
+                <a href="/admin/policies" class="sidebar-link">Policies &amp; Settings</a>
+                <a href="/admin/integrations" class="sidebar-link active">HRIS Integrations</a>
+                <a href="/admin/create-employee" class="sidebar-link">Create Employee Account</a>
+                <a href="/admin/manage-users" class="sidebar-link">Manage Users</a>
+                <a href="/admin/device-requests" class="sidebar-link">Device Change Requests</a>
+                <a href="/my-info" class="sidebar-link">My Info</a>
+            </nav>
+        </aside>
+        <div class="main-area">
+            <header class="topbar">
+                <div class="user-menu">
+                    <button class="user-menu-toggle" id="user-menu-toggle"><span id="user-fullname">Loading...</span> <span>&#9662;</span></button>
+                    <div class="user-menu-dropdown" id="user-menu-dropdown">
+                        <a href="/settings">Settings</a>
+                        <a href="#" class="logout-link" onclick="logout()">Logout</a>
+                    </div>
+                </div>
+            </header>
+            <main class="container page-container">
+                <h1>HRIS Integrations</h1>
+                <div id="alert-container" aria-live="polite"></div>
+                <section class="card">
+                    <div class="card-header"><h2 id="form-title">Register client</h2></div>
+                    <div class="card-body">
+                        <form id="client-form">
+                            <div class="form-group">
+                                <label for="client-name">Client app name</label>
+                                <input id="client-name" name="name" class="form-control" maxlength="120" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="client-url">Client URL or domain</label>
+                                <input id="client-url" name="base_url" class="form-control" maxlength="255" placeholder="hr.example.edu" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="client-contact">Technical contact email</label>
+                                <input id="client-contact" name="contact_email" type="email" class="form-control" maxlength="254" required>
+                            </div>
+                            <fieldset class="form-group" style="border: 0; padding: 0;">
+                                <legend>Permissions</legend>
+                                <label><input type="checkbox" name="permissions" value="employee_info"> Employee email for matching</label><br>
+                                <label><input type="checkbox" name="permissions" value="leave_balance"> Leave balances</label><br>
+                                <label><input type="checkbox" name="permissions" value="leave_history"> Leave history</label>
+                            </fieldset>
+                            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                                <button class="btn btn-primary" type="submit" id="save-client">Register client</button>
+                                <button class="btn" type="button" id="cancel-edit" hidden onclick="resetClientForm()">Cancel</button>
+                            </div>
+                        </form>
+                    </div>
+                </section>
+                <section class="card" id="token-panel" hidden>
+                    <div class="card-header"><h2>New bearer token</h2></div>
+                    <div class="card-body">
+                        <p>Copy this token into the client app's server-side secret manager now. It cannot be viewed again.</p>
+                        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+                            <input id="generated-token" class="form-control" readonly aria-label="Generated bearer token" style="flex: 1; min-width: 240px;">
+                            <button class="btn" type="button" onclick="copyGeneratedToken()">Copy token</button>
+                        </div>
+                    </div>
+                </section>
+                <section class="card">
+                    <div class="card-header"><h2>Registered clients</h2></div>
+                    <div class="card-body" style="overflow-x: auto;">
+                        <table class="table">
+                            <thead><tr><th>Client</th><th>Contact</th><th>Permissions</th><th>Status</th><th>Last used</th><th>Actions</th></tr></thead>
+                            <tbody id="client-list"><tr><td colspan="6">Loading...</td></tr></tbody>
+                        </table>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+    <script src="/js/app.js"></script>
+    <script>
+        let hrisClients = [];
+        let editingClientId = null;
+        const permissionNames = {
+            employee_info: 'Employee email',
+            leave_balance: 'Leave balances',
+            leave_history: 'Leave history'
+        };
+
+        (async function initHrisClients() {
+            const user = await checkAuth();
+            if (!user || user.role !== 'admin') {
+                window.location.href = '/dashboard';
+                return;
+            }
+            initUserMenu(user);
+            initSidebarMenu();
+            document.getElementById('client-form').addEventListener('submit', saveClient);
+            await loadClients();
+        })();
+
+        async function loadClients() {
+            const result = await APIClient.get('admin.php?action=hris_clients');
+            if (!result.success) {
+                document.getElementById('client-list').innerHTML = '<tr><td colspan="6">Unable to load clients</td></tr>';
+                return;
+            }
+            hrisClients = result.data || [];
+            renderClients();
+        }
+
+        function renderClients() {
+            const tbody = document.getElementById('client-list');
+            if (!hrisClients.length) {
+                tbody.innerHTML = '<tr><td colspan="6">No integrations registered</td></tr>';
+                return;
+            }
+            tbody.innerHTML = hrisClients.map(client => {
+                const permissions = (client.permissions || []).map(permission => permissionNames[permission] || permission).join(', ') || 'None';
+                const status = Number(client.is_active) ? 'Active' : 'Revoked';
+                const lastUsed = client.last_used_at || 'Never';
+                return `<tr>
+                    <td><strong>${escapeHtml(client.name)}</strong><br><small>${escapeHtml(client.base_url)}</small></td>
+                    <td>${escapeHtml(client.contact_email)}</td>
+                    <td>${escapeHtml(permissions)}</td>
+                    <td>${status}</td>
+                    <td>${escapeHtml(lastUsed)}</td>
+                    <td style="white-space: nowrap;">
+                        <button class="btn" type="button" onclick="editClient(${Number(client.id)})">Edit</button>
+                        <button class="btn" type="button" onclick="regenerateToken(${Number(client.id)})">Regenerate token</button>
+                        ${Number(client.is_active) ? `<button class="btn btn-danger" type="button" onclick="revokeClient(${Number(client.id)})">Revoke</button>` : ''}
+                    </td>
+                </tr>`;
+            }).join('');
+        }
+
+        function saveClient(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const payload = {
+                name: form.elements.name.value.trim(),
+                base_url: form.elements.base_url.value.trim(),
+                contact_email: form.elements.contact_email.value.trim(),
+                permissions: Array.from(form.querySelectorAll('input[name="permissions"]:checked')).map(input => input.value)
+            };
+            const endpoint = editingClientId
+                ? `admin.php?action=update_hris_client&id=${editingClientId}`
+                : 'admin.php?action=create_hris_client';
+            const request = editingClientId ? APIClient.put(endpoint, payload) : APIClient.post(endpoint, payload);
+            request.then(async result => {
+                UIManager.showAlert(result.message || 'Unable to save client', result.success ? 'success' : 'danger');
+                if (!result.success) return;
+                if (result.token) showGeneratedToken(result.token);
+                resetClientForm();
+                await loadClients();
+            });
+        }
+
+        function editClient(id) {
+            const client = hrisClients.find(item => Number(item.id) === id);
+            if (!client) return;
+            editingClientId = id;
+            document.getElementById('client-name').value = client.name;
+            document.getElementById('client-url').value = client.base_url;
+            document.getElementById('client-contact').value = client.contact_email;
+            document.querySelectorAll('input[name="permissions"]').forEach(input => {
+                input.checked = (client.permissions || []).includes(input.value);
+            });
+            document.getElementById('form-title').textContent = 'Edit client';
+            document.getElementById('save-client').textContent = 'Save changes';
+            document.getElementById('cancel-edit').hidden = false;
+            document.getElementById('client-name').focus();
+        }
+
+        function resetClientForm() {
+            editingClientId = null;
+            document.getElementById('client-form').reset();
+            document.getElementById('form-title').textContent = 'Register client';
+            document.getElementById('save-client').textContent = 'Register client';
+            document.getElementById('cancel-edit').hidden = true;
+        }
+
+        async function revokeClient(id) {
+            if (!(await confirmDialog('Revoke this client token? Requests using it will stop working immediately.', { title: 'Revoke client token', confirmText: 'Revoke', danger: true }))) return;
+            const result = await APIClient.post(`admin.php?action=revoke_hris_client&id=${id}`, {});
+            UIManager.showAlert(result.message || 'Unable to revoke token', result.success ? 'success' : 'danger');
+            if (result.success) await loadClients();
+        }
+
+        async function regenerateToken(id) {
+            if (!(await confirmDialog('Replace this client token now? The existing token will stop working immediately.', { title: 'Regenerate client token', confirmText: 'Regenerate' }))) return;
+            const result = await APIClient.post(`admin.php?action=regenerate_hris_client_token&id=${id}`, {});
+            UIManager.showAlert(result.message || 'Unable to regenerate token', result.success ? 'success' : 'danger');
+            if (result.success && result.token) showGeneratedToken(result.token);
+            if (result.success) await loadClients();
+        }
+
+        function showGeneratedToken(token) {
+            document.getElementById('generated-token').value = token;
+            document.getElementById('token-panel').hidden = false;
+            document.getElementById('token-panel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        async function copyGeneratedToken() {
+            const tokenInput = document.getElementById('generated-token');
+            try {
+                await navigator.clipboard.writeText(tokenInput.value);
+                UIManager.showAlert('Token copied to clipboard', 'success');
+            } catch (error) {
+                tokenInput.select();
+                document.execCommand('copy');
+            }
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+        }
+    </script>
+</body>
+</html>

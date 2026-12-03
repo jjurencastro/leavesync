@@ -1,0 +1,83 @@
+{
+  "info": {
+    "name": "LeaveSync HRIS API",
+    "description": "Read-only server-to-server HRIS integration. An administrator registers the client at /admin/integrations and issues its token. Set hris_token locally; never include it in shared collections or published documentation. Endpoints require client scopes. Email appears only when employee_info is granted. For each endpoint, start without cursor and use next_cursor until null. A complete scan is not a transactional snapshot; see API.md before reconciling deletions.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{hris_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://leavesync.up.railway.app",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Leave requests",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/hris.php?action=leave_requests&limit=100",
+          "host": ["{{base_url}}"],
+          "path": ["api", "hris.php"],
+          "query": [
+            {"key": "action", "value": "leave_requests"},
+            {"key": "limit", "value": "100", "description": "Page size, from 1 to 100."},
+            {"key": "cursor", "value": "", "disabled": true, "description": "Enable and set to the previous response's next_cursor to fetch the next page."}
+          ]
+        },
+        "description": "Requires leave_history. Fields: id, user_id, leave_type_id, start_date, end_date, number_of_days, status, supervisor_status, hr_status, created_at, updated_at. employee_email is included only with employee_info; match it against the HRIS employee record. Reasons, comments and attachments are excluded."
+      },
+      "response": []
+    },
+    {
+      "name": "Leave balances",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/hris.php?action=leave_balances&limit=100",
+          "host": ["{{base_url}}"],
+          "path": ["api", "hris.php"],
+          "query": [
+            {"key": "action", "value": "leave_balances"},
+            {"key": "limit", "value": "100", "description": "Page size, from 1 to 100."},
+            {"key": "cursor", "value": "", "disabled": true, "description": "Enable and set to the previous response's next_cursor to fetch the next page."}
+          ]
+        },
+        "description": "Requires leave_balance. Fields: id, user_id, leave_type_id, total_days, used_days, pending_days, balance, fiscal_year, created_at, updated_at. employee_email is included only with employee_info; match it against the HRIS employee record. Interpret quantities as decimal values."
+      },
+      "response": []
+    },
+    {
+      "name": "Leave types",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/hris.php?action=leave_types&limit=100",
+          "host": ["{{base_url}}"],
+          "path": ["api", "hris.php"],
+          "query": [
+            {"key": "action", "value": "leave_types"},
+            {"key": "limit", "value": "100", "description": "Page size, from 1 to 100."},
+            {"key": "cursor", "value": "", "disabled": true, "description": "Enable and set to the previous response's next_cursor to fetch the next page."}
+          ]
+        },
+        "description": "Requires leave_history or leave_balance. Fields: id, name, days_per_year, is_paid, requires_documentation, created_at, updated_at. Join leave records using leave_type_id."
+      },
+      "response": []
+    }
+  ]
+}

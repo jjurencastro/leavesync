@@ -15,8 +15,10 @@ require_once __DIR__ . '/../src/leave/LeavePolicy.php';
 require_once __DIR__ . '/../src/leave/LeaveAccrual.php';
 require_once __DIR__ . '/../src/leave/OrgCalendar.php';
 require_once __DIR__ . '/../src/database/SchemaSupport.php';
+require_once __DIR__ . '/../src/integration/HrisClientManager.php';
 
 header('Content-Type: application/json');
+header('Cache-Control: no-store');
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -145,6 +147,31 @@ try {
 
         case 'permissions':
             echo json_encode(getRolePermissions());
+            break;
+
+        case 'hris_clients':
+            if ($method !== 'GET') throw new Exception('Method not allowed');
+            echo json_encode(['success' => true, 'data' => HrisClientManager::listClients($db)]);
+            break;
+
+        case 'create_hris_client':
+            if ($method !== 'POST') throw new Exception('Method not allowed');
+            echo json_encode(HrisClientManager::create($db, parseRequestPayload(), $user['id']));
+            break;
+
+        case 'update_hris_client':
+            if ($method !== 'PUT') throw new Exception('Method not allowed');
+            echo json_encode(HrisClientManager::update($db, $_GET['id'] ?? null, parseRequestPayload()));
+            break;
+
+        case 'revoke_hris_client':
+            if ($method !== 'POST') throw new Exception('Method not allowed');
+            echo json_encode(HrisClientManager::revoke($db, $_GET['id'] ?? null));
+            break;
+
+        case 'regenerate_hris_client_token':
+            if ($method !== 'POST') throw new Exception('Method not allowed');
+            echo json_encode(HrisClientManager::regenerateToken($db, $_GET['id'] ?? null));
             break;
 
         case 'update_permissions':

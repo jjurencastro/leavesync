@@ -19,39 +19,49 @@ All responses are in JSON format:
 
 ## HRIS integration
 
-The HRIS API is disabled until configured. It is a read-only server-to-server
-integration; it does not use a LeaveSync user's login, session, or MFA.
+The HRIS API is a read-only server-to-server integration. It does not use a
+LeaveSync user's login, session, or MFA. Admins manage clients and permissions
+at `/admin/integrations`.
 
 ### LeaveSync administrator setup
 
-1. Apply `src/database/migration_hris_api.sql` to the LeaveSync MySQL database.
-   The table is also included in the schema for new installations.
-2. Generate a dedicated token on a trusted machine, for example:
+1. Apply `src/database/migration_hris_api.sql` to an existing LeaveSync
+  database. New installations include these tables in `schema.sql`.
+2. Open `/admin/integrations` as an active administrator and register the
+  client app name, HTTPS URL/domain, contact email, and required permissions.
+3. Copy the generated bearer token immediately. LeaveSync stores only its
+  SHA-256 hash and will not display the token again. Deliver it through an
+  approved secure channel; the client must store it in a server-side secret
+  manager, never in browser code, a URL, source control, or logs.
 
-   ```sh
-   php -r '$token = bin2hex(random_bytes(32)); echo "Token: ", $token, PHP_EOL, "SHA-256: ", hash("sha256", $token), PHP_EOL;'
-   ```
+Editing a client's permissions takes effect on its next request. Revoking a
+client or regenerating its token immediately invalidates the previous token.
+The registered URL/domain is administrative contact metadata; it is not used
+to authenticate the caller. The bearer token and permissions authorize API
+access.
 
-3. Set Railway's `HRIS_API_KEY_SHA256` variable to the **SHA-256 hash**, not
-   the token. Deploy this version of LeaveSync and apply the variable change.
-   Never commit either value or paste the token into chat, tickets, or logs.
-4. Give the HRIS administrator the token through an approved secure channel.
-   HRIS must store it in its server-side secret manager. Do not put it in
-   browser code, URLs, source control, or logs.
+Permissions:
 
-To revoke access, remove the variable. To rotate the token, generate a new
-token and hash, update the variable, and securely deliver the new token to
-HRIS. Changing or removing the variable takes effect when the service
-receives the new environment; the previous token then stops working. A
-rotation requires coordination because only one token is accepted at a time.
+- `employee_info`: includes the linked employee's email in leave rows for
+  matching against the HRIS employee record. No other employee profile data
+  is provided.
+- `leave_balance`: allows reading leave balances.
+- `leave_history`: allows reading leave requests and their approval statuses.
+- `leave_types` metadata is available when either leave permission is granted.
 
 ### HRIS administrator: access
 
+- Postman: import [LeaveSync-HRIS.postman_collection.json](./LeaveSync-HRIS.postman_collection.json).
+  Create a Postman environment with an `hris_token` variable and enter the
+  bearer token in its local/current value. Select that environment before
+  sending requests. Do not share, export, sync, or publish the token; remove
+  any saved response examples containing real employee data before sharing
+  a collection or publishing Postman documentation.
 - Base URL: `https://<leavesync-host>/api/hris.php`
 - Method: `GET`
-- Header: `Authorization: Bearer <64-character-token>`
-- Actions: `employees`, `leave_requests`, `leave_balances`, `leave_types`.
-- Example URL: `/api/hris.php?action=employees&limit=100`
+- Header: `Authorization: Bearer hris_<64-character-secret>`
+- Actions: `leave_requests`, `leave_balances`, `leave_types`.
+- Example URL: `/api/hris.php?action=leave_requests&limit=100`
 - Authentication is required even for an empty result. Never send the token
   as a query parameter.
 
@@ -60,8 +70,8 @@ Successful responses have this shape:
 ```json
 {
   "success": true,
-  "data": [{"id": 12, "email": "employee@example.org", "full_name": "Example Employee", "department": "CCS", "position": "Instructor", "role": "employee", "is_active": 1, "created_at": "2026-01-01 00:00:00", "updated_at": "2026-01-01 00:00:00"}],
-  "next_cursor": "12"
+  "data": [{"id": 42, "user_id": 12, "employee_email": "employee@example.org", "leave_type_id": 3, "start_date": "2026-03-10", "end_date": "2026-03-11", "number_of_days": "2.00", "status": "approved", "supervisor_status": "approved", "hr_status": "approved", "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-02 00:00:00"}],
+  "next_cursor": "42"
 }
 ```
 
@@ -75,16 +85,18 @@ Fields exposed:
 
 | Action | Fields |
 |---|---|
-| `employees` | `id`, `email`, `full_name`, `department`, `position`, `role`, `is_active`, `created_at`, `updated_at` |
-| `leave_requests` | `id`, `user_id`, `leave_type_id`, `start_date`, `end_date`, `number_of_days`, `status`, `supervisor_status`, `hr_status`, `created_at`, `updated_at` |
-| `leave_balances` | `id`, `user_id`, `leave_type_id`, `total_days`, `used_days`, `pending_days`, `balance`, `fiscal_year`, `created_at`, `updated_at` |
+| `leave_requests` | `id`, `user_id`, `employee_email`, `leave_type_id`, `start_date`, `end_date`, `number_of_days`, `status`, `supervisor_status`, `hr_status`, `created_at`, `updated_at` |
+| `leave_balances` | `id`, `user_id`, `employee_email`, `leave_type_id`, `total_days`, `used_days`, `pending_days`, `balance`, `fiscal_year`, `created_at`, `updated_at` |
 | `leave_types` | `id`, `name`, `days_per_year`, `is_paid`, `requires_documentation`, `created_at`, `updated_at` |
 
-Employees include all roles and active/inactive accounts. Match HRIS accounts
-initially by email, then retain the LeaveSync `id` to handle email changes.
-Use `user_id` and `leave_type_id` to associate records with employees and
-leave types. No password hashes, MFA secrets, leave reasons, comments, or
-attachments are exposed.
+When `employee_info` is granted, each leave request and balance includes
+`employee_email` from the associated LeaveSync user so HRIS can match the leave
+record against its own employee records. Without that permission, this field
+is omitted. The API does not export a user directory or verify the email
+against HRIS. HRIS should review records whose email has no match. Retain
+`user_id` as the LeaveSync-side identifier and use `leave_type_id` to associate
+records with leave types. Passwords, MFA secrets, leave reasons, comments, and
+attachments are never exposed.
 
 Poll all pages of each action periodically. Only use a **complete successful**
 scan for reconciliation. Scans are not transactional snapshots: records can
@@ -96,8 +108,9 @@ complete scans or use an administrator review. Never reconcile an incomplete
 or failed scan. LeaveSync user deletion can cascade to associated leave data.
 
 Errors use `{"success":false,"message":"..."}`. Status codes include 400
-(invalid parameters), 401 (invalid token), 405 (not GET), 429 (rate limit),
-500 (server/database failure), and 503 (integration not configured). The
+(invalid parameters/action), 401 (invalid or revoked token), 403 (missing
+permission), 405 (not GET), 429 (rate limit), and 500 (server/database
+failure). The
 limit is 120 authenticated requests per fixed minute across all HRIS actions
 and service replicas; on 429 wait for `Retry-After` seconds. Failed
 authentication is logged but not included in this application-level limit;
