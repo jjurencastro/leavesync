@@ -12,11 +12,18 @@
             <a class="sidebar-brand" href="/admin">LeaveSync</a>
             <nav class="sidebar-nav">
                 <a href="/admin/leave-requests" class="sidebar-link">Leave Requests</a>
-                <a href="/admin/policies" class="sidebar-link">Policies &amp; Settings</a>
-                <a href="/admin/integrations" class="sidebar-link active">HRIS Integrations</a>
-                <a href="/admin/create-employee" class="sidebar-link">Create Employee Account</a>
-                <a href="/admin/manage-users" class="sidebar-link">Manage Users</a>
-                <a href="/admin/device-requests" class="sidebar-link">Device Change Requests</a>
+                <div class="sidebar-group">
+                    <button type="button" class="sidebar-link sidebar-group-toggle open" data-toggle-target="manage-users-submenu">
+                        <span>Manage Users</span> <span class="caret">&#9662;</span>
+                    </button>
+                    <div class="sidebar-submenu open" id="manage-users-submenu">
+                        <a href="/admin/create-employee" class="sidebar-sublink">Create Employee Account</a>
+                        <a href="/admin/manage-users" class="sidebar-sublink">Manage Users &amp; Approval Tiers</a>
+                        <a href="/admin/device-requests" class="sidebar-sublink">Device Change Requests</a>
+                        <a href="/admin/policies" class="sidebar-sublink">Policies &amp; Settings</a>
+                        <a href="/admin/integrations" class="sidebar-sublink active">HRIS Integrations</a>
+                    </div>
+                </div>
                 <a href="/my-info" class="sidebar-link">My Info</a>
             </nav>
         </aside>
