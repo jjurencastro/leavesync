@@ -235,6 +235,25 @@ leavesync/
 
 ## 🧪 Testing
 
+### Selenium browser smoke tests
+
+Install Python, Chrome and Selenium (`python -m pip install selenium`), then run:
+
+```bash
+python tests/selenium_web_app.py --role guest
+python tests/selenium_web_app.py --role employee
+python tests/selenium_web_app.py --role manager
+python tests/selenium_web_app.py --role hr
+python tests/selenium_web_app.py --role admin
+```
+
+For each authenticated role, log in manually in the browser, complete any MFA or
+device approval, then press Enter in the terminal. Use dummy accounts. The default
+target is the hosted deployment; pass `--url https://your-test-host` to change it.
+Guest checks can also run with `--headless`. These are read-only smoke tests for
+page access, redirects and empty-form validation; they do not test leave
+submission, approvals, MFA setup, or HRIS API permissions.
+
 ### Test Credentials
 - Admin: admin@example.com / password
 - Manager: manager@example.com / password
